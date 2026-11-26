@@ -22,6 +22,8 @@ function toSong(item, index) {
     title: item.title || 'Untitled',
     artist: item.artist || '',
     bpm: Number(item.bpm) || 0,
+    genre: String(item.genre || '').trim(),
+    plays: Number(item.plays) || 0, // popularity (play count)
     duration: Number(item.duration_sec) || 0,
     color: LANE_COLORS[index % LANE_COLORS.length],
     audioUrl: item.audio_url,

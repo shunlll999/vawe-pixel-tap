@@ -628,29 +628,89 @@ function compactHome(now){
  button('WIIWAVE.COM',257,settingsY,108,43,openWiiwave,C.pink,{size:11});
 }
 function openWiiwave(){try{window.open('https://wiiwave.com','_blank','noopener');}catch{}}
+// ── Song select: flat list (thumbnail · title · BPM · plays) with category tabs ──
+const LIST_ROW=70, TAB_Y=72, TAB_H=30;
+S.list={tab:'ALL',scroll:0,tabScroll:0,drag:null,reveal:true,top:0,bottom:0};
+const songGenre=s=>(s.genre||'OTHER').toUpperCase();
+function songTabs(){
+ const counts=new Map();
+ for(const s of S.songs){const g=songGenre(s);counts.set(g,(counts.get(g)||0)+1);}
+ const genres=[...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)||a.localeCompare(b));
+ return ['ALL','POPULAR',...genres];
+}
+function songsInTab(tab=S.list.tab){
+ if(tab==='ALL')return S.songs;
+ if(tab==='POPULAR')return [...S.songs].sort((a,b)=>b.plays-a.plays).slice(0,10);
+ return S.songs.filter(s=>songGenre(s)===tab);
+}
+function fmtCount(n){n=Number(n)||0;if(n<1000)return String(n);if(n<1e6)return (n/1000).toFixed(n<1e4?1:0).replace(/\.0$/,'')+'K';return (n/1e6).toFixed(1).replace(/\.0$/,'')+'M';}
+// Unclamped text (t() pulls text back inside the screen, which breaks anything clipped or scrolled).
+function tRaw(text,x,y,size,color,align='left'){
+ text=String(text);
+ ctx.font=`900 ${size}px ${/[ก-๙]/.test(text)?'Tahoma, Thonburi, Sarabun, sans-serif':'monospace'}`;
+ ctx.textBaseline='top';ctx.textAlign=align;ctx.fillStyle=color;ctx.fillText(text,Math.round(x),Math.round(y));
+}
+function zoneIn(x,y,w,h,fn,minY=-1e9,maxY=1e9){ // click zone cut to the visible part
+ const x0=Math.max(0,x),x1=Math.min(W,x+w),y0=Math.max(y,minY),y1=Math.min(y+h,maxY);
+ if(x1>x0&&y1>y0)zone(x0,y0,x1-x0,y1-y0,fn);
+}
+async function selectSong(song){if(!song||song===S.song||S.preparing)return;playPreview(song);await prepareSong(song);}
+function setTab(tab){S.list.tab=tab;S.list.scroll=0;S.list.reveal=true;}
+function moveSelection(d){
+ const items=songsInTab(),L=S.list,i=items.indexOf(S.song);
+ const next=items[i<0?0:Math.max(0,Math.min(items.length-1,i+d))];
+ if(!next)return;
+ const ni=items.indexOf(next),y=ni*LIST_ROW,viewH=L.bottom-L.top;
+ if(y<L.scroll)L.scroll=y;else if(y+LIST_ROW>L.scroll+viewH)L.scroll=y+LIST_ROW-viewH;
+ selectSong(next);
+}
+function switchTab(d){const tabs=songTabs();setTab(tabs[(tabs.indexOf(S.list.tab)+d+tabs.length)%tabs.length]);}
 function compactSongs(now){
  bg('home',now);
- compactHeader('SONG SELECT',String(S.songs.indexOf(S.song)+1).padStart(2,'0')+' / '+String(S.songs.length).padStart(2,'0'));
- t('PICK YOUR NEXT TRACK',W/2,80,15,C.lime,'center');
- const btnY=H-72,areaTop=108,areaBottom=btnY-15;
- const cardH=Math.min(470,areaBottom-areaTop);
- const cardY=areaTop+Math.max(0,(areaBottom-areaTop-cardH)/2),cardBottom=cardY+cardH;
- panel(22,cardY,346,cardH,'#191d25','#485148');
- const cover=Math.min(280,Math.max(156,cardH-142)),coverY=cardY+12,coverX=(W-cover)/2;
- drawCover(coverX,coverY,cover,cover,true);
- px(coverX,coverY,95,23,C.orange);t('FEATURED',coverX+8,coverY+5,10,C.ink);
- const titleY=coverY+cover+12;
- t(S.song?.title||'รับครับพี่',W/2,titleY,24,C.white,'center',true);
- t('by '+(S.song?.artist||'wachii'),W/2,titleY+33,12,C.muted,'center');
- const statsY=cardBottom-33;
- px(42,statsY-12,306,2,'#434b52');
- t('♫ '+(S.song?.bpm||130)+' BPM',43,statsY,14,C.lime);
- t('◷ '+fmtTime(S.song?.duration),348,statsY,14,C.orange,'right');
- if(S.songs.length>1){
-   // Large tap targets (also: swipe the card left/right, or use ← → keys).
-   px(30,statsY-62,150,44,'#232a33');px(210,statsY-62,150,44,'#232a33');
-   t('◀  PREV',105,statsY-50,15,C.lime,'center');t('NEXT  ▶',285,statsY-50,15,C.lime,'center');
-   zone(22,statsY-70,172,60,()=>changeSong(-1));zone(196,statsY-70,172,60,()=>changeSong(1));
+ const L=S.list,tabs=songTabs(),items=songsInTab();
+ compactHeader('SONG SELECT',items.length+(items.length===1?' SONG':' SONGS'));
+ // category tabs (drag sideways when they do not all fit)
+ const widths=tabs.map(l=>l.length*8+26),contentW=widths.reduce((a,b)=>a+b,0)+6*(tabs.length-1)+36;
+ L.tabScroll=Math.max(0,Math.min(Math.max(0,contentW-W),L.tabScroll));
+ ctx.save();ctx.beginPath();ctx.rect(0,TAB_Y-2,W,TAB_H+6);ctx.clip();
+ let x=18-L.tabScroll;
+ tabs.forEach((label,i)=>{
+  const on=label===L.tab;
+  px(x,TAB_Y,widths[i],TAB_H,on?C.lime:'#232a33');
+  if(!on)px(x,TAB_Y+TAB_H-3,widths[i],3,'#323a45');
+  tRaw(label==='POPULAR'?'★ POPULAR':label,x+widths[i]/2,TAB_Y+9,12,on?C.ink:C.white,'center');
+  zoneIn(x,TAB_Y,widths[i],TAB_H,()=>setTab(label));
+  x+=widths[i]+6;
+ });
+ ctx.restore();
+ // list
+ const btnY=H-72,top=TAB_Y+TAB_H+12,bottom=btnY-12,viewH=bottom-top;
+ L.top=top;L.bottom=bottom;
+ const contentH=items.length*LIST_ROW,maxScroll=Math.max(0,contentH-viewH);
+ if(L.reveal){const i=items.indexOf(S.song);if(i>=0)L.scroll=i*LIST_ROW-(viewH-LIST_ROW)/2;L.reveal=false;}
+ L.scroll=Math.max(0,Math.min(maxScroll,L.scroll));
+ ctx.save();ctx.beginPath();ctx.rect(0,top,W,viewH);ctx.clip();
+ if(!items.length)tRaw('NO SONGS IN THIS TAB',W/2,top+40,13,C.muted,'center');
+ items.forEach((s,i)=>{
+  const y=top+i*LIST_ROW-L.scroll;
+  if(y+LIST_ROW<top||y>bottom)return;
+  const sel=s===S.song;
+  px(20,y+2,350,64,sel?C.lime:'#2f3640');px(22,y+4,346,60,sel?'#202b19':'#191d25');
+  px(28,y+8,52,52,'#0a0d12');
+  const img=artOf(s);
+  if(img)drawArt(img,29,y+9,50,50);else{px(29,y+9,50,50,'#263028');tRaw('♫',54,y+22,24,C.lime,'center');}
+  tRaw(clip(s.title,22),92,y+10,15,sel?C.lime:C.white);
+  tRaw(clip(s.artist||'—',28),92,y+30,11,C.muted);
+  tRaw('♫ '+(s.bpm?Math.round(s.bpm):'—')+' BPM',92,y+47,11,C.blue);
+  tRaw('▶ '+fmtCount(s.plays),178,y+47,11,C.orange);
+  tRaw(fmtTime(s.duration),358,y+47,11,C.muted,'right');
+  if(sel)tRaw('NOW',358,y+10,11,C.lime,'right');
+  zoneIn(20,y,350,LIST_ROW-4,()=>selectSong(s),top,bottom);
+ });
+ ctx.restore();
+ if(maxScroll>0){
+  const th=Math.max(24,viewH*viewH/contentH);
+  px(W-8,top,3,viewH,'#232a33');px(W-8,top+(viewH-th)*(L.scroll/maxScroll),3,th,C.lime);
  }
  button(S.preparing?'LOADING...':'▶  SELECT TRACK',25,btnY,340,56,()=>{if(!S.preparing)go('preplay')},C.lime,{size:19,active:!S.preparing});
 }
@@ -851,6 +911,7 @@ function draw(now){
  uiScale=1;uiOffsetX=0;uiOffsetY=0;
  const playing=S.scene==='game'||S.scene==='pause'||S.scene==='countdown';
  document.body.classList.toggle('is-playing',playing);
+ document.body.classList.toggle('is-songs',S.scene==='songs');
  const showLogin=S.scene==='login'&&S.authReady;
  if(lp.panel.hidden===showLogin)lp.panel.hidden=!showLogin;
  if(S.scene==='game')sceneGame(now);
@@ -890,7 +951,7 @@ function playPreview(song){
 }
 function stopPreview(){if(!previewAudio.paused)previewAudio.pause();previewSongId=null;}
 function go(scene){const prev=S.scene;if((scene==='songs'||scene==='preplay')&&!S.user){S.afterLogin=scene;scene='login';}
- if(scene==='songs')setTimeout(()=>playPreview(S.song),0);else stopPreview();if(scene==='home')syncSlideToSong();if(S.scene==='game'&&scene!=='pause')media.pause();if(scene!==prev)sfx.whoosh();S.scene=scene;if(scene==='ranking'){S.rank.diff=S.mode;loadRanking();}}
+ if(scene==='songs'){S.list.reveal=true;setTimeout(()=>playPreview(S.song),0);}else stopPreview();if(scene==='home')syncSlideToSong();if(S.scene==='game'&&scene!=='pause')media.pause();if(scene!==prev)sfx.whoosh();S.scene=scene;if(scene==='ranking'){S.rank.diff=S.mode;loadRanking();}}
 function effectiveTime(){return media.time()+S.offsetMs/1000;}
 function resetRun(){
  S.notes=S.chart.notes.map(n=>({...n,status:'pending',hitGrade:null}));
@@ -1061,6 +1122,12 @@ function inField(x,y){return x>=FIELD_X-6 && x<FIELD_X+FIELD_W+6 && y>=FIELD_TOP
 const pendingMenuTaps=new Map();
 const swipeStarts=new Map();
 canvas.addEventListener('pointermove',ev=>{
+ const dr=S.list.drag;
+ if(dr&&dr.id===ev.pointerId&&S.scene==='songs'){
+  const {x,y}=coords(ev);
+  if(dr.region==='list')S.list.scroll=dr.start-(y-dr.y);else if(dr.region==='tabs')S.list.tabScroll=dr.start-(x-dr.x);
+  return;
+ }
  const st=swipeStarts.get(ev.pointerId);
  if(!st||st.done||S.scene!=='game')return;
  const {x,y}=coords(ev);
@@ -1081,10 +1148,15 @@ canvas.addEventListener('pointerdown',ev=>{
   return;
  }
  if(S.scene==='game'||S.scene==='pause')ev.preventDefault();
+ if(S.scene==='songs'){
+  const L=S.list,region=y>=L.top&&y<=L.bottom?'list':(y>=TAB_Y-4&&y<=TAB_Y+TAB_H+8?'tabs':null);
+  L.drag=region?{id:ev.pointerId,x,y,region,start:region==='list'?L.scroll:L.tabScroll}:null;
+ }
  pendingMenuTaps.set(ev.pointerId,{x,y});
 });
 function pointerRelease(ev){
  swipeStarts.delete(ev.pointerId);
+ if(S.list.drag?.id===ev.pointerId)S.list.drag=null;
  const lane=S.pointerLanes.get(ev.pointerId);
  if(lane!==undefined){S.pointerLanes.delete(ev.pointerId);releaseLane(lane);return;}
  const initial=pendingMenuTaps.get(ev.pointerId);
@@ -1093,7 +1165,6 @@ function pointerRelease(ev){
  const {x,y}=coords(ev);
  const mdx=x-initial.x,mdy=y-initial.y;
  if(S.scene==='home'&&Math.abs(mdx)>40&&Math.abs(mdx)>Math.abs(mdy)*1.5){slideTo(slide.idx+(mdx<0?1:-1),mdx<0?1:-1);return;}
- if(S.scene==='songs'&&Math.abs(mdx)>40&&Math.abs(mdx)>Math.abs(mdy)*1.5){changeSong(mdx<0?1:-1);return;}
  if(Math.hypot(mdx,mdy)>13)return;
  for(let i=clickZones.length-1;i>=0;i--){
   const z=clickZones[i];
@@ -1101,8 +1172,10 @@ function pointerRelease(ev){
  }
 }
 canvas.addEventListener('pointerup',pointerRelease);
+canvas.addEventListener('wheel',ev=>{if(S.scene!=='songs')return;ev.preventDefault();S.list.scroll+=ev.deltaY;},{passive:false});
 canvas.addEventListener('pointercancel',ev=>{
  swipeStarts.delete(ev.pointerId);
+ if(S.list.drag?.id===ev.pointerId)S.list.drag=null;
  const lane=S.pointerLanes.get(ev.pointerId);
  if(lane!==undefined){S.pointerLanes.delete(ev.pointerId);releaseLane(lane);}
  pendingMenuTaps.delete(ev.pointerId);
@@ -1113,7 +1186,8 @@ window.addEventListener('keydown',e=>{
  unlockSfx();
  if(e.target instanceof HTMLInputElement)return; // typing in the login form: don't treat D F J K / arrows as game keys
  if(S.scene==='home'&&(e.code==='ArrowLeft'||e.code==='ArrowRight')){e.preventDefault();const d=e.code==='ArrowRight'?1:-1;slideTo(slide.idx+d,d);return;}
- if(S.scene==='songs'&&(e.code==='ArrowLeft'||e.code==='ArrowRight')){e.preventDefault();changeSong(e.code==='ArrowRight'?1:-1);return;}
+ if(S.scene==='songs'&&(e.code==='ArrowLeft'||e.code==='ArrowRight')){e.preventDefault();switchTab(e.code==='ArrowRight'?1:-1);return;}
+ if(S.scene==='songs'&&(e.code==='ArrowUp'||e.code==='ArrowDown')){e.preventDefault();moveSelection(e.code==='ArrowDown'?1:-1);return;}
  if(arrowKeys[e.code]&&S.scene==='game'){e.preventDefault();if(!e.repeat)hitSwipe(arrowKeys[e.code]);return;}
  if(keys.includes(e.code)){
   e.preventDefault();if(!e.repeat)hitLane(keys.indexOf(e.code));return;
